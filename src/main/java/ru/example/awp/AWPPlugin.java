@@ -54,6 +54,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
     private final Map<UUID, Integer> deferredAmmoSlot = new HashMap<>();
     private final Map<UUID, BukkitTask> reloadTasks = new HashMap<>();
     private final Set<UUID> reloading = new HashSet<>();
+    private final Set<UUID> scopedPlayers = new HashSet<>();
 
     @Override
     public void onEnable() {
@@ -79,6 +80,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         reloading.clear();
         deferredAmmo.clear();
         deferredAmmoSlot.clear();
+        scopedPlayers.clear();
     }
 
     private void migrateConfig() {
@@ -109,9 +111,12 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
     }
 
     private boolean isAimingWithAwp(Player player) {
-        return player.hasActiveItem()
+        UUID id = player.getUniqueId();
+        boolean activeSpyglass = player.hasActiveItem()
                 && player.getActiveItemHand() == EquipmentSlot.HAND
                 && isAwp(player.getActiveItem());
+        return isAwp(player.getInventory().getItemInMainHand())
+                && (scopedPlayers.contains(id) || activeSpyglass);
     }
 
     private int currentAmmo(Player player, ItemStack item) {
@@ -203,8 +208,10 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
 
         // Right mouse button keeps the vanilla spyglass use active for optical zoom.
         if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK) {
+            scopedPlayers.add(player.getUniqueId());
             event.setUseInteractedBlock(Event.Result.DENY);
             event.setUseItemInHand(Event.Result.ALLOW);
+            player.sendActionBar(Component.text("ПРИЦЕЛ · F — ВЫСТРЕЛ", NamedTextColor.GOLD));
             return;
         }
 
@@ -234,6 +241,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
     public void onStopUsingItem(PlayerStopUsingItemEvent event) {
         if (!isAwp(event.getItem())) return;
         Player player = event.getPlayer();
+        scopedPlayers.remove(player.getUniqueId());
         Bukkit.getScheduler().runTask(this, () -> flushDeferredAmmo(player));
     }
 
@@ -243,6 +251,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         UUID id = player.getUniqueId();
         Integer pendingSlot = deferredAmmoSlot.get(id);
         if (pendingSlot == null || pendingSlot != event.getPreviousSlot()) return;
+        scopedPlayers.remove(id);
         Bukkit.getScheduler().runTask(this, () -> flushDeferredAmmo(player));
     }
 
@@ -256,6 +265,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         reloading.remove(id);
         deferredAmmo.remove(id);
         deferredAmmoSlot.remove(id);
+        scopedPlayers.remove(id);
         BukkitTask task = reloadTasks.remove(id);
         if (task != null) task.cancel();
     }
