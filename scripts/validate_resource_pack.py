@@ -31,6 +31,19 @@ require(model_id == "awp:item/awp", "item definition must point to awp:item/awp"
 
 model = read_json(root / "assets/awp/models/item/awp.json")
 require(len(model.get("elements", [])) == 94, "expected the 94 Blockbench model cubes")
+display = model.get("display", {})
+expected_scales = {
+    "gui": [0.86, 0.86, 0.86],
+    "ground": [0.63, 0.63, 0.63],
+    "fixed": [0.84, 0.84, 0.84],
+    "thirdperson_righthand": [0.92, 0.92, 0.92],
+    "thirdperson_lefthand": [0.92, 0.92, 0.92],
+    "firstperson_righthand": [1.28, 1.28, 1.28],
+    "firstperson_lefthand": [1.28, 1.28, 1.28],
+}
+for transform, expected_scale in expected_scales.items():
+    require(display.get(transform, {}).get("scale") == expected_scale,
+            f"{transform} must use display scale {expected_scale}")
 
 textures = model.get("textures", {})
 for key, value in textures.items():
