@@ -124,7 +124,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         return setAmmo(item, getConfig().getInt("magazine-size", 5));
     }
 
-    @EventHandler(ignoreCancelled = true)
+    @EventHandler
     public void onInteract(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
 
@@ -202,8 +202,8 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         world.spawnParticle(Particle.FLAME, muzzle, 10, 0.045, 0.045, 0.045, 0.015);
         world.spawnParticle(Particle.SMOKE, muzzle, 12, 0.07, 0.07, 0.07, 0.025);
         world.spawnParticle(Particle.CRIT, muzzle, 18, 0.055, 0.055, 0.055, 0.22);
-        player.playSound(muzzle, Sound.ITEM_CROSSBOW_SHOOT, 1.0f, 0.48f);
-        player.playSound(muzzle, Sound.ENTITY_GENERIC_EXPLODE, 0.78f, 1.05f);
+        world.playSound(muzzle, Sound.ITEM_CROSSBOW_SHOOT, 3.0f, 0.48f);
+        world.playSound(muzzle, Sound.ENTITY_GENERIC_EXPLODE, 1.3f, 1.05f);
 
         RayTraceResult blockHit = world.rayTraceBlocks(eye, direction, range, FluidCollisionMode.NEVER, true);
         RayTraceResult entityHit = world.rayTraceEntities(eye, direction, range, raySize,
