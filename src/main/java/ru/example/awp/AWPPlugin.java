@@ -245,13 +245,14 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         Bukkit.getScheduler().runTask(this, () -> flushDeferredAmmo(player));
     }
 
-    @EventHandler
+    @EventHandler(ignoreCancelled = true)
     public void onChangeHeldSlot(PlayerItemHeldEvent event) {
         Player player = event.getPlayer();
         UUID id = player.getUniqueId();
+        scopedPlayers.remove(id);
+
         Integer pendingSlot = deferredAmmoSlot.get(id);
         if (pendingSlot == null || pendingSlot != event.getPreviousSlot()) return;
-        scopedPlayers.remove(id);
         Bukkit.getScheduler().runTask(this, () -> flushDeferredAmmo(player));
     }
 
