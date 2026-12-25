@@ -54,6 +54,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        migrateConfig();
         weaponKey = new NamespacedKey(this, "weapon");
         ammoKey = new NamespacedKey(this, "ammo");
         getServer().getPluginManager().registerEvents(this, this);
@@ -69,6 +70,21 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         reloadTasks.values().forEach(BukkitTask::cancel);
         reloadTasks.clear();
         reloading.clear();
+    }
+
+    private void migrateConfig() {
+        int configVersion = getConfig().getInt("config-version", 1);
+        if (configVersion < 2) {
+            // Migrate existing servers from the old short-range / high-damage defaults.
+            getConfig().set("range", 500.0);
+            getConfig().set("body-damage", 14.0);
+            getConfig().set("headshot-damage", 16.0);
+            getConfig().set("hitbox-radius", 0.14);
+            getConfig().set("headshot-height-ratio", 0.78);
+            getLogger().info("AWP config migrated to version 2 (500-block range, 7-8 hearts).");
+        }
+        getConfig().set("config-version", 2);
+        saveConfig();
     }
 
     private boolean isAwp(ItemStack item) {
