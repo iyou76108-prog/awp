@@ -1,9 +1,9 @@
 magazine-size: 5
-range: 180.0
-body-damage: 22.0
-headshot-damage: 44.0
+range: 500.0
+body-damage: 14.0
+headshot-damage: 16.0
 headshot-height-ratio: 0.78
-hitbox-radius: 0.18
+hitbox-radius: 0.14
 shot-cooldown-ms: 1600
 reload-time-ms: 2800
 allow-player-damage: true
