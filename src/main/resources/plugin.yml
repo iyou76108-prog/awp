@@ -1,0 +1,18 @@
+name: AWP
+version: 1.0.0
+main: ru.example.awp.AWPPlugin
+api-version: '1.21'
+author: AWP-Olive-Drab
+description: AWP sniper rifle with Blockbench model, zoom and bolt-action shooting.
+commands:
+  awp:
+    description: AWP weapon commands
+    usage: /awp help
+    aliases: [sniper]
+permissions:
+  awp.give:
+    description: Allows giving AWP rifles
+    default: op
+  awp.use:
+    description: Allows using AWP rifles
+    default: true
