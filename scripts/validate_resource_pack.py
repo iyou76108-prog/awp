@@ -4,7 +4,6 @@ import json
 import math
 import struct
 import sys
-import zipfile
 from pathlib import Path
 
 root = Path(sys.argv[1] if len(sys.argv) > 1 else "resource-pack")
@@ -25,14 +24,12 @@ meta = read_json(root / "pack.mcmeta").get("pack", {})
 require(meta.get("min_format") == [75, 0], "pack.mcmeta min_format must be [75, 0] for Java 1.21.11")
 require(meta.get("max_format") == [75, 0], "pack.mcmeta max_format must be [75, 0] for Java 1.21.11")
 
-item_def_path = root / "assets/awp/items/awp.json"
-item_def = read_json(item_def_path)
+item_def = read_json(root / "assets/awp/items/awp.json")
 model_id = item_def.get("model", {}).get("model")
 require(item_def.get("model", {}).get("type") == "minecraft:model", "item definition must use minecraft:model")
 require(model_id == "awp:item/awp", "item definition must point to awp:item/awp")
 
-model_path = root / "assets/awp/models/item/awp.json"
-model = read_json(model_path)
+model = read_json(root / "assets/awp/models/item/awp.json")
 require(len(model.get("elements", [])) == 94, "expected the 94 Blockbench model cubes")
 
 textures = model.get("textures", {})
@@ -59,8 +56,9 @@ texture = root / "assets/awp/textures/item/atlas.png"
 require(texture.is_file(), "missing assets/awp/textures/item/atlas.png")
 if texture.is_file():
     data = texture.read_bytes()
-    require(data[:8] == b"\\x89PNG\\r\\n\\x1a\\n", "atlas.png is not a PNG")
-    if data[:8] == b"\\x89PNG\\r\\n\\x1a\\n":
+    png_signature = bytes([137, 80, 78, 71, 13, 10, 26, 10])
+    require(data[:8] == png_signature, "atlas.png is not a PNG")
+    if data[:8] == png_signature and len(data) >= 24:
         width, height = struct.unpack(">II", data[16:24])
         require((width, height) == (256, 64), f"expected 256x64 atlas, found {width}x{height}")
 
