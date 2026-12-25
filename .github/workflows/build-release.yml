@@ -1,0 +1,79 @@
+name: Build and publish AWP
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Extract project
+        shell: bash
+        run: unzip -q source/AWP-Olive-Drab-project.zip -d .work
+
+      - name: Build plugin
+        working-directory: .work/awp-build
+        run: gradle --no-daemon clean build
+
+      - name: Validate resource pack
+        run: python3 scripts/validate_resource_pack.py .work/awp-build/resource-pack
+
+      - name: Prepare separate downloads
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp .work/awp-build/build/libs/AWP-1.0.0.jar dist/AWP-1.21.11.jar
+          (cd .work/awp-build/resource-pack && zip -qr "$GITHUB_WORKSPACE/dist/AWP-Resource-Pack-1.21.11.zip" .)
+          unzip -t dist/AWP-Resource-Pack-1.21.11.zip
+          sha256sum dist/* | tee dist/SHA256SUMS.txt
+
+      - name: Upload plugin JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: AWP-1.21.11-JAR
+          path: dist/AWP-1.21.11.jar
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload resource pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: AWP-Resource-Pack-1.21.11
+          path: dist/AWP-Resource-Pack-1.21.11.zip
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: awp-build-${{ github.run_number }}
+          name: AWP build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          files: |
+            dist/AWP-1.21.11.jar
+            dist/AWP-Resource-Pack-1.21.11.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
