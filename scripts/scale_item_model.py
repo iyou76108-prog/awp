@@ -17,8 +17,8 @@ scales = {
     "gui": [1.45, 1.45, 1.45],
     "ground": [0.90, 0.90, 0.90],
     "fixed": [1.60, 1.60, 1.60],
-    "thirdperson_righthand": [2.40, 2.40, 2.40],
-    "thirdperson_lefthand": [2.40, 2.40, 2.40],
+    "thirdperson_righthand": [1.15, 1.15, 1.15],
+    "thirdperson_lefthand": [1.15, 1.15, 1.15],
     "firstperson_righthand": [3.00, 3.00, 3.00],
     "firstperson_lefthand": [3.00, 3.00, 3.00],
 }
@@ -30,4 +30,4 @@ for key, scale in scales.items():
     display[key]["scale"] = scale
 
 model_path.write_text(json.dumps(model, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-print("AWP display size: 3.00x first-person, 2.40x third-person, 1.45x inventory; geometry unchanged.")
+print("AWP display size: 3.00x first-person, 1.15x third-person, 1.45x inventory; geometry unchanged.")
