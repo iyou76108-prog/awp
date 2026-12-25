@@ -33,13 +33,13 @@ model = read_json(root / "assets/awp/models/item/awp.json")
 require(len(model.get("elements", [])) == 94, "expected the 94 Blockbench model cubes")
 display = model.get("display", {})
 expected_scales = {
-    "gui": [1.15, 1.15, 1.15],
+    "gui": [1.45, 1.45, 1.45],
     "ground": [0.90, 0.90, 0.90],
-    "fixed": [1.30, 1.30, 1.30],
-    "thirdperson_righthand": [1.40, 1.40, 1.40],
-    "thirdperson_lefthand": [1.40, 1.40, 1.40],
-    "firstperson_righthand": [1.90, 1.90, 1.90],
-    "firstperson_lefthand": [1.90, 1.90, 1.90],
+    "fixed": [1.60, 1.60, 1.60],
+    "thirdperson_righthand": [2.40, 2.40, 2.40],
+    "thirdperson_lefthand": [2.40, 2.40, 2.40],
+    "firstperson_righthand": [3.00, 3.00, 3.00],
+    "firstperson_lefthand": [3.00, 3.00, 3.00],
 }
 for transform, expected_scale in expected_scales.items():
     require(display.get(transform, {}).get("scale") == expected_scale,
