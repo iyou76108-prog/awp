@@ -90,7 +90,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         meta.getPersistentDataContainer().set(ammoKey, PersistentDataType.INTEGER, safeAmount);
         meta.lore(List.of(
                 Component.text("Магазин: " + safeAmount + "/" + getConfig().getInt("magazine-size", 5), NamedTextColor.GRAY),
-                Component.text("ПКМ — выстрел / прицел", NamedTextColor.DARK_GRAY),
+                Component.text("ПКМ — прицел | ЛКМ — выстрел", NamedTextColor.DARK_GRAY),
                 Component.text("F — перезарядка", NamedTextColor.DARK_GRAY)
         ));
         item.setItemMeta(meta);
@@ -111,18 +111,28 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
     @EventHandler(ignoreCancelled = true)
     public void onInteract(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
-        if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+
         Player player = event.getPlayer();
         if (!isAwp(player.getInventory().getItemInMainHand())) return;
+
         if (!player.hasPermission("awp.use")) {
             player.sendActionBar(Component.text("У тебя нет прав использовать AWP.", NamedTextColor.RED));
-            event.setUseItemInHand(Event.Result.DENY);
+            event.setCancelled(true);
             return;
         }
-        // Keep the spyglass item use active: vanilla provides the optical zoom.
-        event.setUseInteractedBlock(Event.Result.DENY);
-        event.setUseItemInHand(Event.Result.ALLOW);
-        shoot(player);
+
+        // Right mouse button keeps the vanilla spyglass use active for optical zoom.
+        if (event.getAction() == Action.RIGHT_CLICK_AIR || event.getAction() == Action.RIGHT_CLICK_BLOCK) {
+            event.setUseInteractedBlock(Event.Result.DENY);
+            event.setUseItemInHand(Event.Result.ALLOW);
+            return;
+        }
+
+        // Left mouse button fires, including while the spyglass is being held up to aim.
+        if (event.getAction() == Action.LEFT_CLICK_AIR || event.getAction() == Action.LEFT_CLICK_BLOCK) {
+            event.setCancelled(true);
+            shoot(player);
+        }
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -169,12 +179,15 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         Location eye = player.getEyeLocation();
         Vector direction = eye.getDirection().normalize();
         World world = player.getWorld();
-        double range = getConfig().getDouble("range", 180.0);
+        double range = Math.min(500.0, Math.max(1.0, getConfig().getDouble("range", 500.0)));
         double raySize = getConfig().getDouble("hitbox-radius", 0.18);
-        Location muzzle = eye.clone().add(direction.clone().multiply(0.65));
-        world.spawnParticle(Particle.CRIT, muzzle, 5, 0.07, 0.07, 0.07, 0.10);
-        player.playSound(player.getLocation(), Sound.ITEM_CROSSBOW_SHOOT, 1.0f, 0.55f);
-        player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.25f, 1.8f);
+        Location muzzle = eye.clone().add(direction.clone().multiply(0.72));
+        // Bright muzzle flash, sparks and a short smoke puff.
+        world.spawnParticle(Particle.FLAME, muzzle, 10, 0.045, 0.045, 0.045, 0.015);
+        world.spawnParticle(Particle.SMOKE, muzzle, 12, 0.07, 0.07, 0.07, 0.025);
+        world.spawnParticle(Particle.CRIT, muzzle, 18, 0.055, 0.055, 0.055, 0.22);
+        player.playSound(muzzle, Sound.ITEM_CROSSBOW_SHOOT, 1.0f, 0.48f);
+        player.playSound(muzzle, Sound.ENTITY_GENERIC_EXPLODE, 0.78f, 1.05f);
 
         RayTraceResult blockHit = world.rayTraceBlocks(eye, direction, range, FluidCollisionMode.NEVER, true);
         RayTraceResult entityHit = world.rayTraceEntities(eye, direction, range, raySize,
@@ -189,11 +202,22 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
             if (hit instanceof LivingEntity target) {
                 boolean headshot = isHeadshot(target, end.getY());
                 if (!(target instanceof Player) || getConfig().getBoolean("allow-player-damage", true)) {
-                    double damage = getConfig().getDouble(headshot ? "headshot-damage" : "body-damage", headshot ? 44.0 : 22.0);
+                    double lowDamage = getConfig().getDouble("body-damage", 14.0);
+                    double highDamage = getConfig().getDouble("headshot-damage", 16.0);
+                    double precision = calculatePrecision(target, eye.toVector(), direction, raySize);
+                    double damage = lowDamage + (highDamage - lowDamage) * precision;
+                    if (headshot) damage = highDamage;
+                    damage = Math.max(0.0, damage);
+
                     target.damage(damage, player);
-                    world.spawnParticle(Particle.DAMAGE_INDICATOR, end, 8, 0.2, 0.2, 0.2, 0.1);
-                    world.playSound(end, Sound.ENTITY_ARROW_HIT_PLAYER, 0.8f, headshot ? 0.7f : 1.1f);
-                    player.sendActionBar(Component.text(headshot ? "ПОПАДАНИЕ В ГОЛОВУ" : "ПОПАДАНИЕ",
+                    world.spawnParticle(Particle.DAMAGE_INDICATOR, end, 10, 0.18, 0.18, 0.18, 0.08);
+                    world.spawnParticle(Particle.CRIT, end, 16, 0.22, 0.22, 0.22, 0.18);
+                    world.spawnParticle(Particle.SMOKE, end, 5, 0.12, 0.12, 0.12, 0.02);
+                    world.playSound(end, Sound.ENTITY_ARROW_HIT_PLAYER, 0.9f, headshot ? 0.68f : 1.05f);
+
+                    double hearts = Math.round((damage / 2.0) * 10.0) / 10.0;
+                    String result = headshot ? "HEADSHOT" : "ПОПАДАНИЕ";
+                    player.sendActionBar(Component.text(result + " · " + hearts + " ♥",
                             headshot ? NamedTextColor.GOLD : NamedTextColor.GREEN));
                 } else {
                     player.sendActionBar(Component.text("Попадание (PvP отключено)", NamedTextColor.GRAY));
@@ -201,8 +225,10 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
             }
         } else if (blockHit != null) {
             end = blockHit.getHitPosition().toLocation(world);
-            world.spawnParticle(Particle.BLOCK, end, 12, 0.12, 0.12, 0.12, 0.08, blockHit.getHitBlock().getBlockData());
-            world.playSound(end, Sound.BLOCK_STONE_HIT, 0.7f, 1.4f);
+            world.spawnParticle(Particle.BLOCK, end, 20, 0.14, 0.14, 0.14, 0.08, blockHit.getHitBlock().getBlockData());
+            world.spawnParticle(Particle.CRIT, end, 10, 0.12, 0.12, 0.12, 0.16);
+            world.spawnParticle(Particle.SMOKE, end, 7, 0.1, 0.1, 0.1, 0.025);
+            world.playSound(end, Sound.BLOCK_STONE_HIT, 0.85f, 1.25f);
         } else {
             end = eye.clone().add(direction.clone().multiply(range));
         }
@@ -215,15 +241,30 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         return hitY >= box.getMinY() + height * getConfig().getDouble("headshot-height-ratio", 0.78);
     }
 
+    private double calculatePrecision(LivingEntity target, Vector origin, Vector direction, double raySize) {
+        BoundingBox box = target.getBoundingBox();
+        Vector center = box.getCenter();
+        Vector toCenter = center.clone().subtract(origin);
+        double alongRay = Math.max(0.0, toCenter.dot(direction));
+        Vector nearestPoint = origin.clone().add(direction.clone().multiply(alongRay));
+        double distanceFromCenter = center.distance(nearestPoint);
+        double targetRadius = Math.max(box.getMaxX() - box.getMinX(), box.getMaxZ() - box.getMinZ()) * 0.5 + raySize;
+        double normalized = Math.min(1.0, distanceFromCenter / Math.max(0.01, targetRadius));
+        return 1.0 - normalized;
+    }
+
     private void spawnTracer(World world, Location start, Location end) {
         Vector delta = end.toVector().subtract(start.toVector());
         double distance = delta.length();
         if (distance < 0.1) return;
         Vector step = delta.normalize();
-        int samples = Math.min(42, Math.max(3, (int) (distance / 4.5)));
+        int samples = Math.min(120, Math.max(4, (int) Math.ceil(distance / 4.0)));
         for (int i = 1; i <= samples; i++) {
             Location point = start.clone().add(step.clone().multiply(distance * i / samples));
-            world.spawnParticle(Particle.END_ROD, point, 1, 0, 0, 0, 0);
+            world.spawnParticle(Particle.CRIT, point, 1, 0, 0, 0, 0.08);
+            if (i % 5 == 0) {
+                world.spawnParticle(Particle.SMOKE, point, 1, 0.015, 0.015, 0.015, 0.005);
+            }
         }
     }
 
