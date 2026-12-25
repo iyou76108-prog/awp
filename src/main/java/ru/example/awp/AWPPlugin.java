@@ -1,0 +1,338 @@
+package ru.example.awp;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
+import org.bukkit.ChatColor;
+import org.bukkit.FluidCollisionMode;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.World;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
+import org.bukkit.event.Event;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
+import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.BoundingBox;
+import org.bukkit.util.RayTraceResult;
+import org.bukkit.util.Vector;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+public final class AWPPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
+    private NamespacedKey weaponKey;
+    private NamespacedKey ammoKey;
+    private final Map<UUID, Long> nextShotAt = new HashMap<>();
+    private final Map<UUID, BukkitTask> reloadTasks = new HashMap<>();
+    private final Set<UUID> reloading = new HashSet<>();
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        weaponKey = new NamespacedKey(this, "weapon");
+        ammoKey = new NamespacedKey(this, "ammo");
+        getServer().getPluginManager().registerEvents(this, this);
+        if (getCommand("awp") != null) {
+            getCommand("awp").setExecutor(this);
+            getCommand("awp").setTabCompleter(this);
+        }
+        getLogger().info("AWP | Olive Drab enabled.");
+    }
+
+    @Override
+    public void onDisable() {
+        reloadTasks.values().forEach(BukkitTask::cancel);
+        reloadTasks.clear();
+        reloading.clear();
+    }
+
+    private boolean isAwp(ItemStack item) {
+        if (item == null || item.getType() != Material.SPYGLASS || !item.hasItemMeta()) return false;
+        Byte marker = item.getItemMeta().getPersistentDataContainer().get(weaponKey, PersistentDataType.BYTE);
+        return marker != null && marker == (byte) 1;
+    }
+
+    private int ammo(ItemStack item) {
+        if (!isAwp(item)) return 0;
+        Integer value = item.getItemMeta().getPersistentDataContainer().get(ammoKey, PersistentDataType.INTEGER);
+        return value == null ? getConfig().getInt("magazine-size", 5) : value;
+    }
+
+    private ItemStack setAmmo(ItemStack item, int amount) {
+        if (!isAwp(item)) return item;
+        ItemMeta meta = item.getItemMeta();
+        int safeAmount = Math.max(0, amount);
+        meta.getPersistentDataContainer().set(ammoKey, PersistentDataType.INTEGER, safeAmount);
+        meta.lore(List.of(
+                Component.text("Магазин: " + safeAmount + "/" + getConfig().getInt("magazine-size", 5), NamedTextColor.GRAY),
+                Component.text("ПКМ — выстрел / прицел", NamedTextColor.DARK_GRAY),
+                Component.text("F — перезарядка", NamedTextColor.DARK_GRAY)
+        ));
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    private ItemStack createAwp() {
+        ItemStack item = new ItemStack(Material.SPYGLASS);
+        ItemMeta meta = item.getItemMeta();
+        meta.setItemModel(new NamespacedKey("awp", "awp"));
+        meta.setDisplayName(ChatColor.GREEN + "AWP | Olive Drab");
+        meta.setMaxStackSize(1);
+        meta.getPersistentDataContainer().set(weaponKey, PersistentDataType.BYTE, (byte) 1);
+        item.setItemMeta(meta);
+        return setAmmo(item, getConfig().getInt("magazine-size", 5));
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onInteract(PlayerInteractEvent event) {
+        if (event.getHand() != EquipmentSlot.HAND) return;
+        if (event.getAction() != Action.RIGHT_CLICK_AIR && event.getAction() != Action.RIGHT_CLICK_BLOCK) return;
+        Player player = event.getPlayer();
+        if (!isAwp(player.getInventory().getItemInMainHand())) return;
+        if (!player.hasPermission("awp.use")) {
+            player.sendActionBar(Component.text("У тебя нет прав использовать AWP.", NamedTextColor.RED));
+            event.setUseItemInHand(Event.Result.DENY);
+            return;
+        }
+        // Keep the spyglass item use active: vanilla provides the optical zoom.
+        event.setUseInteractedBlock(Event.Result.DENY);
+        event.setUseItemInHand(Event.Result.ALLOW);
+        shoot(player);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onSwapHands(PlayerSwapHandItemsEvent event) {
+        Player player = event.getPlayer();
+        if (!isAwp(player.getInventory().getItemInMainHand())) return;
+        event.setCancelled(true);
+        reload(player);
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        UUID id = event.getPlayer().getUniqueId();
+        nextShotAt.remove(id);
+        reloading.remove(id);
+        BukkitTask task = reloadTasks.remove(id);
+        if (task != null) task.cancel();
+    }
+
+    private void shoot(Player player) {
+        UUID id = player.getUniqueId();
+        if (reloading.contains(id)) {
+            player.sendActionBar(Component.text("Перезарядка...", NamedTextColor.YELLOW));
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long ready = nextShotAt.getOrDefault(id, 0L);
+        if (now < ready) {
+            long left = Math.max(1L, (ready - now + 999L) / 1000L);
+            player.sendActionBar(Component.text("Затвор: " + left + " сек.", NamedTextColor.GRAY));
+            return;
+        }
+
+        ItemStack held = player.getInventory().getItemInMainHand();
+        int currentAmmo = ammo(held);
+        if (currentAmmo <= 0) {
+            player.sendActionBar(Component.text("Магазин пуст! Нажми F для перезарядки.", NamedTextColor.RED));
+            player.playSound(player.getLocation(), Sound.BLOCK_DISPENSER_FAIL, 0.6f, 0.8f);
+            return;
+        }
+        player.getInventory().setItemInMainHand(setAmmo(held, currentAmmo - 1));
+        nextShotAt.put(id, now + getConfig().getLong("shot-cooldown-ms", 1600L));
+
+        Location eye = player.getEyeLocation();
+        Vector direction = eye.getDirection().normalize();
+        World world = player.getWorld();
+        double range = getConfig().getDouble("range", 180.0);
+        double raySize = getConfig().getDouble("hitbox-radius", 0.18);
+        Location muzzle = eye.clone().add(direction.clone().multiply(0.65));
+        world.spawnParticle(Particle.CRIT, muzzle, 5, 0.07, 0.07, 0.07, 0.10);
+        player.playSound(player.getLocation(), Sound.ITEM_CROSSBOW_SHOOT, 1.0f, 0.55f);
+        player.playSound(player.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 0.25f, 1.8f);
+
+        RayTraceResult blockHit = world.rayTraceBlocks(eye, direction, range, FluidCollisionMode.NEVER, true);
+        RayTraceResult entityHit = world.rayTraceEntities(eye, direction, range, raySize,
+                entity -> entity instanceof LivingEntity living && living != player && living.isValid());
+        double blockDistance = blockHit == null ? Double.MAX_VALUE : eye.toVector().distance(blockHit.getHitPosition());
+        double entityDistance = entityHit == null ? Double.MAX_VALUE : eye.toVector().distance(entityHit.getHitPosition());
+        Location end;
+
+        if (entityHit != null && entityDistance <= blockDistance) {
+            Entity hit = entityHit.getHitEntity();
+            end = entityHit.getHitPosition().toLocation(world);
+            if (hit instanceof LivingEntity target) {
+                boolean headshot = isHeadshot(target, end.getY());
+                if (!(target instanceof Player) || getConfig().getBoolean("allow-player-damage", true)) {
+                    double damage = getConfig().getDouble(headshot ? "headshot-damage" : "body-damage", headshot ? 44.0 : 22.0);
+                    target.damage(damage, player);
+                    world.spawnParticle(Particle.DAMAGE_INDICATOR, end, 8, 0.2, 0.2, 0.2, 0.1);
+                    world.playSound(end, Sound.ENTITY_ARROW_HIT_PLAYER, 0.8f, headshot ? 0.7f : 1.1f);
+                    player.sendActionBar(Component.text(headshot ? "ПОПАДАНИЕ В ГОЛОВУ" : "ПОПАДАНИЕ",
+                            headshot ? NamedTextColor.GOLD : NamedTextColor.GREEN));
+                } else {
+                    player.sendActionBar(Component.text("Попадание (PvP отключено)", NamedTextColor.GRAY));
+                }
+            }
+        } else if (blockHit != null) {
+            end = blockHit.getHitPosition().toLocation(world);
+            world.spawnParticle(Particle.BLOCK, end, 12, 0.12, 0.12, 0.12, 0.08, blockHit.getHitBlock().getBlockData());
+            world.playSound(end, Sound.BLOCK_STONE_HIT, 0.7f, 1.4f);
+        } else {
+            end = eye.clone().add(direction.clone().multiply(range));
+        }
+        spawnTracer(world, muzzle, end);
+    }
+
+    private boolean isHeadshot(LivingEntity target, double hitY) {
+        BoundingBox box = target.getBoundingBox();
+        double height = box.getMaxY() - box.getMinY();
+        return hitY >= box.getMinY() + height * getConfig().getDouble("headshot-height-ratio", 0.78);
+    }
+
+    private void spawnTracer(World world, Location start, Location end) {
+        Vector delta = end.toVector().subtract(start.toVector());
+        double distance = delta.length();
+        if (distance < 0.1) return;
+        Vector step = delta.normalize();
+        int samples = Math.min(42, Math.max(3, (int) (distance / 4.5)));
+        for (int i = 1; i <= samples; i++) {
+            Location point = start.clone().add(step.clone().multiply(distance * i / samples));
+            world.spawnParticle(Particle.END_ROD, point, 1, 0, 0, 0, 0);
+        }
+    }
+
+    private void reload(Player player) {
+        UUID id = player.getUniqueId();
+        if (reloading.contains(id)) {
+            player.sendActionBar(Component.text("Уже перезаряжается...", NamedTextColor.YELLOW));
+            return;
+        }
+        ItemStack held = player.getInventory().getItemInMainHand();
+        if (!isAwp(held)) return;
+        int maxAmmo = getConfig().getInt("magazine-size", 5);
+        if (ammo(held) >= maxAmmo) {
+            player.sendActionBar(Component.text("Магазин уже полный.", NamedTextColor.GRAY));
+            return;
+        }
+        reloading.add(id);
+        player.playSound(player.getLocation(), Sound.ITEM_CROSSBOW_LOADING_START, 0.8f, 0.8f);
+        player.sendActionBar(Component.text("Перезарядка AWP...", NamedTextColor.YELLOW));
+        long ticks = Math.max(1L, getConfig().getLong("reload-time-ms", 2800L) / 50L);
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(this, () -> {
+            reloading.remove(id);
+            reloadTasks.remove(id);
+            Player online = Bukkit.getPlayer(id);
+            if (online == null) return;
+            int slot = findAwpSlot(online.getInventory());
+            if (slot < 0) {
+                online.sendActionBar(Component.text("AWP не найдена в инвентаре.", NamedTextColor.RED));
+                return;
+            }
+            ItemStack gun = slot == 40 ? online.getInventory().getItemInOffHand() : online.getInventory().getItem(slot);
+            ItemStack loaded = setAmmo(gun, maxAmmo);
+            if (slot == 40) online.getInventory().setItemInOffHand(loaded);
+            else online.getInventory().setItem(slot, loaded);
+            online.playSound(online.getLocation(), Sound.ITEM_CROSSBOW_LOADING_END, 0.8f, 1.0f);
+            online.sendActionBar(Component.text("AWP перезаряжена: " + maxAmmo + "/" + maxAmmo, NamedTextColor.GREEN));
+        }, ticks);
+        reloadTasks.put(id, task);
+    }
+
+    private int findAwpSlot(PlayerInventory inventory) {
+        ItemStack[] contents = inventory.getStorageContents();
+        for (int i = 0; i < contents.length; i++) if (isAwp(contents[i])) return i;
+        return isAwp(inventory.getItemInOffHand()) ? 40 : -1;
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
+            sender.sendMessage(ChatColor.GOLD + "AWP | Olive Drab — команды:");
+            sender.sendMessage(ChatColor.YELLOW + "/awp give <игрок> [кол-во]" + ChatColor.GRAY + " — выдать винтовку");
+            sender.sendMessage(ChatColor.YELLOW + "/awp reload" + ChatColor.GRAY + " — перезарядить AWP в руке");
+            return true;
+        }
+        if (args[0].equalsIgnoreCase("give")) {
+            if (!sender.hasPermission("awp.give")) {
+                sender.sendMessage(ChatColor.RED + "Нет прав: awp.give");
+                return true;
+            }
+            if (args.length < 2) {
+                sender.sendMessage(ChatColor.RED + "Использование: /awp give <игрок> [кол-во]");
+                return true;
+            }
+            Player target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) {
+                sender.sendMessage(ChatColor.RED + "Игрок не найден или не в сети.");
+                return true;
+            }
+            int amount = 1;
+            if (args.length >= 3) {
+                try { amount = Math.max(1, Math.min(16, Integer.parseInt(args[2]))); }
+                catch (NumberFormatException ex) {
+                    sender.sendMessage(ChatColor.RED + "Количество должно быть числом от 1 до 16.");
+                    return true;
+                }
+            }
+            for (int i = 0; i < amount; i++) {
+                Map<Integer, ItemStack> overflow = target.getInventory().addItem(createAwp());
+                overflow.values().forEach(extra -> target.getWorld().dropItemNaturally(target.getLocation(), extra));
+            }
+            sender.sendMessage(ChatColor.GREEN + "Выдано AWP игроку " + target.getName() + ".");
+            target.sendMessage(ChatColor.GREEN + "Ты получил AWP | Olive Drab!");
+            return true;
+        }
+        if (args[0].equalsIgnoreCase("reload")) {
+            if (!(sender instanceof Player player)) {
+                sender.sendMessage("Эту команду может выполнить только игрок.");
+                return true;
+            }
+            if (!isAwp(player.getInventory().getItemInMainHand())) {
+                player.sendMessage(ChatColor.RED + "Возьми AWP в основную руку.");
+                return true;
+            }
+            reload(player);
+            return true;
+        }
+        sender.sendMessage(ChatColor.RED + "Неизвестная подкоманда. Используй /awp help.");
+        return true;
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+        if (args.length == 1) return List.of("give", "reload", "help");
+        if (args.length == 2 && args[0].equalsIgnoreCase("give")) {
+            List<String> names = new ArrayList<>();
+            for (Player online : Bukkit.getOnlinePlayers()) names.add(online.getName());
+            return names;
+        }
+        if (args.length == 3 && args[0].equalsIgnoreCase("give")) return List.of("1", "2", "3", "5");
+        return List.of();
+    }
+}
