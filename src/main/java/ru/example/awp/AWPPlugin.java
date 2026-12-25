@@ -168,8 +168,9 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         meta.getPersistentDataContainer().set(ammoKey, PersistentDataType.INTEGER, safeAmount);
         meta.lore(List.of(
                 Component.text("Магазин: " + safeAmount + "/" + getConfig().getInt("magazine-size", 5), NamedTextColor.GRAY),
-                Component.text("ПКМ — прицел | ЛКМ — выстрел", NamedTextColor.DARK_GRAY),
-                Component.text("F — перезарядка", NamedTextColor.DARK_GRAY)
+                Component.text("ПКМ — держать прицел", NamedTextColor.DARK_GRAY),
+                Component.text("F — выстрел в прицеле", NamedTextColor.DARK_GRAY),
+                Component.text("ЛКМ без прицела / F — перезарядка", NamedTextColor.DARK_GRAY)
         ));
         item.setItemMeta(meta);
         return item;
@@ -206,9 +207,12 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
             return;
         }
 
-        // Left-click can fire when not scoped. While a vanilla spyglass is actively
-        // being used, the Minecraft client suppresses left-click packets; scoped
-        // shots are therefore bound to the swap-hands key (F) instead.
+        // Normal left-click fires when not scoped. During vanilla spyglass use,
+        // the client sends no left-click packet; use F for a scoped shot instead.
+        if (event.getAction() == Action.LEFT_CLICK_AIR || event.getAction() == Action.LEFT_CLICK_BLOCK) {
+            event.setCancelled(true);
+            shoot(player);
+        }
     }
 
     @EventHandler(ignoreCancelled = true)
