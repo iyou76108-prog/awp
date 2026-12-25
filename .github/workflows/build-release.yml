@@ -34,7 +34,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p .work/resource-pack
-          base64 --decode source/AWP-resource-pack-1.21.11.zip.b64 > .work/AWP-resource-pack-1.21.11.zip
+          cat source/awp-pack-*.b64 | base64 --decode > .work/AWP-resource-pack-1.21.11.zip
+          unzip -t .work/AWP-resource-pack-1.21.11.zip
           unzip -q .work/AWP-resource-pack-1.21.11.zip -d .work/resource-pack
 
       - name: Validate resource pack
@@ -46,7 +47,6 @@ jobs:
           mkdir -p dist
           cp build/libs/AWP-1.0.0.jar dist/AWP-1.21.11.jar
           cp .work/AWP-resource-pack-1.21.11.zip dist/AWP-Resource-Pack-1.21.11.zip
-          unzip -t dist/AWP-Resource-Pack-1.21.11.zip
           sha256sum dist/* | tee dist/SHA256SUMS.txt
 
       - name: Upload plugin JAR
