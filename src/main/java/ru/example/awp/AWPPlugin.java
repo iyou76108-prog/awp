@@ -2,6 +2,7 @@ package ru.example.awp;
 
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import io.papermc.paper.event.player.PlayerStopUsingItemEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.FluidCollisionMode;
@@ -23,6 +24,7 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.EquipmentSlot;
@@ -48,6 +50,8 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
     private NamespacedKey weaponKey;
     private NamespacedKey ammoKey;
     private final Map<UUID, Long> nextShotAt = new HashMap<>();
+    private final Map<UUID, Integer> deferredAmmo = new HashMap<>();
+    private final Map<UUID, Integer> deferredAmmoSlot = new HashMap<>();
     private final Map<UUID, BukkitTask> reloadTasks = new HashMap<>();
     private final Set<UUID> reloading = new HashSet<>();
 
@@ -67,9 +71,14 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
 
     @Override
     public void onDisable() {
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            flushDeferredAmmo(player);
+        }
         reloadTasks.values().forEach(BukkitTask::cancel);
         reloadTasks.clear();
         reloading.clear();
+        deferredAmmo.clear();
+        deferredAmmoSlot.clear();
     }
 
     private void migrateConfig() {
@@ -97,6 +106,59 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         if (!isAwp(item)) return 0;
         Integer value = item.getItemMeta().getPersistentDataContainer().get(ammoKey, PersistentDataType.INTEGER);
         return value == null ? getConfig().getInt("magazine-size", 5) : value;
+    }
+
+    private boolean isAimingWithAwp(Player player) {
+        return player.hasActiveItem()
+                && player.getActiveItemHand() == EquipmentSlot.HAND
+                && isAwp(player.getActiveItem());
+    }
+
+    private int currentAmmo(Player player, ItemStack item) {
+        UUID id = player.getUniqueId();
+        Integer pending = deferredAmmo.get(id);
+        Integer pendingSlot = deferredAmmoSlot.get(id);
+        if (pending != null && pendingSlot != null
+                && pendingSlot == player.getInventory().getHeldItemSlot()
+                && isAwp(item)) {
+            return pending;
+        }
+        return ammo(item);
+    }
+
+    private void consumeAmmo(Player player, ItemStack held, int newAmount) {
+        UUID id = player.getUniqueId();
+        if (isAimingWithAwp(player)) {
+            // Do not replace or mutate the active spyglass stack while scoped:
+            // doing so can terminate vanilla item use and close the zoom.
+            deferredAmmo.put(id, Math.max(0, newAmount));
+            deferredAmmoSlot.put(id, player.getInventory().getHeldItemSlot());
+            player.sendActionBar(Component.text(
+                    "AWP · " + Math.max(0, newAmount) + "/" + getConfig().getInt("magazine-size", 5),
+                    NamedTextColor.GRAY));
+            return;
+        }
+        player.getInventory().setItemInMainHand(setAmmo(held, newAmount));
+    }
+
+    private void flushDeferredAmmo(Player player) {
+        UUID id = player.getUniqueId();
+        Integer amount = deferredAmmo.remove(id);
+        Integer slot = deferredAmmoSlot.remove(id);
+        if (amount == null || slot == null) return;
+
+        if (slot >= 0 && slot < player.getInventory().getStorageContents().length) {
+            ItemStack item = player.getInventory().getItem(slot);
+            if (isAwp(item)) {
+                player.getInventory().setItem(slot, setAmmo(item, amount));
+                return;
+            }
+        }
+
+        ItemStack mainHand = player.getInventory().getItemInMainHand();
+        if (isAwp(mainHand)) {
+            player.getInventory().setItemInMainHand(setAmmo(mainHand, amount));
+        }
     }
 
     private ItemStack setAmmo(ItemStack item, int amount) {
@@ -144,26 +206,51 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
             return;
         }
 
-        // Left mouse button fires, including while the spyglass is being held up to aim.
-        if (event.getAction() == Action.LEFT_CLICK_AIR || event.getAction() == Action.LEFT_CLICK_BLOCK) {
-            event.setCancelled(true);
-            shoot(player);
-        }
+        // Left-click can fire when not scoped. While a vanilla spyglass is actively
+        // being used, the Minecraft client suppresses left-click packets; scoped
+        // shots are therefore bound to the swap-hands key (F) instead.
     }
 
     @EventHandler(ignoreCancelled = true)
     public void onSwapHands(PlayerSwapHandItemsEvent event) {
         Player player = event.getPlayer();
         if (!isAwp(player.getInventory().getItemInMainHand())) return;
+
+        // F is a reliable server-visible input even while vanilla spyglass use is active.
         event.setCancelled(true);
-        reload(player);
+        if (isAimingWithAwp(player)) {
+            shoot(player);
+        } else {
+            reload(player);
+        }
+    }
+
+    @EventHandler
+    public void onStopUsingItem(PlayerStopUsingItemEvent event) {
+        if (!isAwp(event.getItem())) return;
+        Player player = event.getPlayer();
+        Bukkit.getScheduler().runTask(this, () -> flushDeferredAmmo(player));
+    }
+
+    @EventHandler
+    public void onChangeHeldSlot(PlayerItemHeldEvent event) {
+        Player player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        Integer pendingSlot = deferredAmmoSlot.get(id);
+        if (pendingSlot == null || pendingSlot != event.getPreviousSlot()) return;
+        Bukkit.getScheduler().runTask(this, () -> flushDeferredAmmo(player));
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        UUID id = event.getPlayer().getUniqueId();
+        Player player = event.getPlayer();
+        flushDeferredAmmo(player);
+
+        UUID id = player.getUniqueId();
         nextShotAt.remove(id);
         reloading.remove(id);
+        deferredAmmo.remove(id);
+        deferredAmmoSlot.remove(id);
         BukkitTask task = reloadTasks.remove(id);
         if (task != null) task.cancel();
     }
@@ -183,13 +270,13 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         }
 
         ItemStack held = player.getInventory().getItemInMainHand();
-        int currentAmmo = ammo(held);
+        int currentAmmo = currentAmmo(player, held);
         if (currentAmmo <= 0) {
             player.sendActionBar(Component.text("Магазин пуст! Нажми F для перезарядки.", NamedTextColor.RED));
             player.playSound(player.getLocation(), Sound.BLOCK_DISPENSER_FAIL, 0.6f, 0.8f);
             return;
         }
-        player.getInventory().setItemInMainHand(setAmmo(held, currentAmmo - 1));
+        consumeAmmo(player, held, currentAmmo - 1);
         nextShotAt.put(id, now + getConfig().getLong("shot-cooldown-ms", 1600L));
 
         Location eye = player.getEyeLocation();
@@ -293,7 +380,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         ItemStack held = player.getInventory().getItemInMainHand();
         if (!isAwp(held)) return;
         int maxAmmo = getConfig().getInt("magazine-size", 5);
-        if (ammo(held) >= maxAmmo) {
+        if (currentAmmo(player, held) >= maxAmmo) {
             player.sendActionBar(Component.text("Магазин уже полный.", NamedTextColor.GRAY));
             return;
         }
@@ -311,6 +398,8 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
                 online.sendActionBar(Component.text("AWP не найдена в инвентаре.", NamedTextColor.RED));
                 return;
             }
+            deferredAmmo.remove(id);
+            deferredAmmoSlot.remove(id);
             ItemStack gun = slot == 40 ? online.getInventory().getItemInOffHand() : online.getInventory().getItem(slot);
             ItemStack loaded = setAmmo(gun, maxAmmo);
             if (slot == 40) online.getInventory().setItemInOffHand(loaded);
