@@ -170,7 +170,8 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
                 Component.text("Магазин: " + safeAmount + "/" + getConfig().getInt("magazine-size", 5), NamedTextColor.GRAY),
                 Component.text("ПКМ — держать прицел", NamedTextColor.DARK_GRAY),
                 Component.text("F — выстрел в прицеле", NamedTextColor.DARK_GRAY),
-                Component.text("ЛКМ без прицела / F — перезарядка", NamedTextColor.DARK_GRAY)
+                Component.text("ЛКМ — выстрел без прицела", NamedTextColor.DARK_GRAY),
+                Component.text("F без прицела — перезарядка", NamedTextColor.DARK_GRAY)
         ));
         item.setItemMeta(meta);
         return item;
