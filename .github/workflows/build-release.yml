@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cp build/libs/AWP-1.0.0.jar dist/AWP-1.21.11.jar
+          cp build/libs/AWP-1.1.0.jar dist/AWP-1.21.11.jar
           (cd .work/resource-pack && zip -qr "$GITHUB_WORKSPACE/dist/AWP-Resource-Pack-1.21.11.zip" .)
           unzip -t dist/AWP-Resource-Pack-1.21.11.zip
           sha256sum dist/* | tee dist/SHA256SUMS.txt
