@@ -1,0 +1,70 @@
+name: Inspect reference resource pack
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout workflow
+        uses: actions/checkout@v4
+      - name: Checkout uploaded ZIP from impo branch
+        uses: actions/checkout@v4
+        with:
+          ref: impo
+          path: source-ref
+      - name: Inspect archive paths and model references
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile, json
+          from pathlib import Path
+
+          zpath = Path("source-ref/§eSpeedSilver 150k §8[§71.20.1§8].zip")
+          if not zpath.exists():
+              raise SystemExit(f"Archive not found: {zpath}")
+          needles = ("sonic", "sculk", "soul", "crossbow", "excalibur", "poseidon", "trident", "legendary")
+          with zipfile.ZipFile(zpath) as z:
+              infos = [i for i in z.infolist() if not i.is_dir()]
+              print(f"ARCHIVE_BYTES={zpath.stat().st_size} FILES={len(infos)}")
+              print("\n=== TOP-LEVEL ===")
+              for item in sorted({i.filename.split('/')[0] for i in infos}):
+                  print(item)
+              print("\n=== NAME MATCHES ===")
+              for i in infos:
+                  if any(n in i.filename.lower() for n in needles):
+                      print(f"{i.file_size:>9} {i.filename}")
+              print("\n=== MODEL FILE INDEX ===")
+              models = [i for i in infos if i.filename.lower().endswith('.json') and '/models/' in i.filename.lower()]
+              print(f"MODEL_JSON_COUNT={len(models)}")
+              for i in models:
+                  print(f"{i.file_size:>8} {i.filename}")
+              print("\n=== TEXT / JSON CONTENT MATCHES ===")
+              for i in infos:
+                  if not i.filename.lower().endswith(('.json','.properties','.txt','.lang','.mcmeta')):
+                      continue
+                  try:
+                      raw = z.read(i)
+                      s = raw.decode('utf-8', 'replace')
+                  except Exception:
+                      continue
+                  low = s.lower()
+                  hits = [n for n in needles if n in low]
+                  if hits:
+                      print(f"\n--- {i.filename} [{','.join(hits)}] bytes={i.file_size} ---")
+                      if i.filename.lower().endswith('.json'):
+                          try:
+                              obj = json.loads(s)
+                              print(json.dumps(obj, ensure_ascii=False, indent=2)[:12000])
+                          except Exception:
+                              print(s[:6000])
+                      else:
+                          lines = [ln for ln in s.splitlines() if any(n in ln.lower() for n in needles)]
+                          print("\n".join(lines[:100])[:8000])
+          PY
