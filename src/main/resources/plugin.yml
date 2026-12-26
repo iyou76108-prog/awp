@@ -1,17 +1,17 @@
 name: AWP
-version: 1.0.0
+version: 1.1.0
 main: ru.example.awp.AWPPlugin
 api-version: '1.21'
 author: AWP-Olive-Drab
-description: AWP sniper rifle with Blockbench model, zoom and bolt-action shooting.
+description: AWP sniper rifle plus visual Hoplite Sonic Crossbow and Poseidon Trident items.
 commands:
   awp:
-    description: AWP weapon commands
+    description: AWP and visual Hoplite weapon commands
     usage: /awp help
     aliases: [sniper]
 permissions:
   awp.give:
-    description: Allows giving AWP rifles
+    description: Allows giving AWP and Hoplite visual items
     default: op
   awp.use:
     description: Allows using AWP rifles
