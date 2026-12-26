@@ -1,4 +1,4 @@
-name: Inspect Hoplite weapons datapack
+name: Inspect Hoplite weapons datapack and resource pack
 
 on:
   push:
@@ -13,51 +13,58 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Checkout uploaded ZIP
+      - name: Checkout uploaded datapack ZIP
         uses: actions/checkout@v4
         with:
           ref: impo
           path: source-ref
-      - name: Inspect datapack
+      - name: Download companion resource pack
+        shell: bash
+        run: |
+          curl -fL --retry 3 'https://cdn.modrinth.com/data/1yrg0frR/versions/zXYIFRdQ/vred%27s%20Hoplite%20Weapons%20%5BRP%5D%20v0.2.2.zip?mr_download_reason=standalone' -o /tmp/vreds-hoplite-rp.zip
+          unzip -t /tmp/vreds-hoplite-rp.zip
+      - name: Inspect both archives
         shell: bash
         run: |
           python3 - <<'PY'
           import zipfile, json
           from pathlib import Path
-          zpath = Path("source-ref/vred's Hoplite Weapons [DP] v0.2.2.zip")
-          if not zpath.exists():
-              raise SystemExit("Uploaded ZIP not found")
-          terms = ("sonic", "sculk", "crossbow", "excalibur", "poseidon", "trident", "weapon", "hoplite", "vred")
-          with zipfile.ZipFile(zpath) as z:
-              files = [x for x in z.infolist() if not x.is_dir()]
-              print(f"ZIP_SIZE={zpath.stat().st_size} FILES={len(files)}")
-              print("\n=== ALL PATHS ===")
-              for x in files:
-                  print(f"{x.file_size:>8} {x.filename}")
-              print("\n=== JSON FILES ===")
-              for x in files:
-                  if x.filename.lower().endswith(".json"):
-                      raw=z.read(x)
-                      s=raw.decode("utf-8","replace")
-                      try:
-                          obj=json.loads(s)
-                          s=json.dumps(obj,ensure_ascii=False,indent=2)
-                      except Exception:
-                          pass
-                      print(f"\n--- {x.filename} bytes={x.file_size} ---")
-                      print(s[:7000])
-              print("\n=== TEXT FILES WITH WEAPON TERMS ===")
-              for x in files:
-                  if x.filename.lower().endswith((".mcfunction",".yml",".yaml",".txt",".mcmeta",".properties",".json")):
-                      s=z.read(x).decode("utf-8","replace")
-                      hits=[n for n in terms if n in s.lower() or n in x.filename.lower()]
-                      if hits and not x.filename.lower().endswith(".json"):
-                          print(f"\n--- {x.filename} [{','.join(hits)}] ---")
-                          print(s[:10000])
-              print("\n=== IMAGE FILES ===")
-              for x in files:
-                  if x.filename.lower().endswith((".png",".tga",".jpg",".jpeg",".webp")):
+          archives = [
+              ("DATAPACK", Path("source-ref/vred's Hoplite Weapons [DP] v0.2.2.zip")),
+              ("RESOURCE_PACK", Path("/tmp/vreds-hoplite-rp.zip")),
+          ]
+          for label, p in archives:
+              print(f"\\n========== {label} ==========")
+              if not p.exists():
+                  raise SystemExit(f"Missing archive: {p}")
+              with zipfile.ZipFile(p) as z:
+                  fs=[x for x in z.infolist() if not x.is_dir()]
+                  print(f"SIZE={p.stat().st_size} FILES={len(fs)}")
+                  print("=== MODEL JSON ===")
+                  models=[x for x in fs if x.filename.lower().endswith(".json") and "/models/" in x.filename.lower()]
+                  print(f"COUNT={len(models)}")
+                  for x in models:
                       print(f"{x.file_size:>8} {x.filename}")
+                      raw=z.read(x).decode("utf-8","replace")
+                      try: raw=json.dumps(json.loads(raw),ensure_ascii=False,indent=2)
+                      except Exception: pass
+                      if any(k in x.filename.lower() for k in ("sonic","poseidon","excalibur")):
+                          print(raw[:12000])
+                  print("=== MATCHING PATHS ===")
+                  terms=("sonic","sculk","crossbow","excalibur","poseidon","trident","weapon","hoplite")
+                  for x in fs:
+                      if any(k in x.filename.lower() for k in terms):
+                          print(f"{x.file_size:>8} {x.filename}")
+                  print("=== IMAGE FILES ===")
+                  imgs=[x for x in fs if x.filename.lower().endswith((".png",".tga",".jpg",".jpeg",".webp"))]
+                  print(f"IMAGE_COUNT={len(imgs)}")
+                  for x in imgs:
+                      print(f"{x.file_size:>8} {x.filename}")
+                  print("=== JSON TEXT MATCHES ===")
+                  for x in fs:
+                      if not x.filename.lower().endswith(".json"): continue
+                      raw=z.read(x).decode("utf-8","replace")
+                      if any(k in raw.lower() for k in terms):
+                          print(f"--- {x.filename} ---")
+                          print(raw[:5000])
           PY
-
-# Trigger inspection after workflow registration.
