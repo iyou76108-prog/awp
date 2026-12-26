@@ -1,0 +1,61 @@
+name: Inspect Hoplite weapons datapack
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Checkout uploaded ZIP
+        uses: actions/checkout@v4
+        with:
+          ref: impo
+          path: source-ref
+      - name: Inspect datapack
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile, json
+          from pathlib import Path
+          zpath = Path("source-ref/vred's Hoplite Weapons [DP] v0.2.2.zip")
+          if not zpath.exists():
+              raise SystemExit("Uploaded ZIP not found")
+          terms = ("sonic", "sculk", "crossbow", "excalibur", "poseidon", "trident", "weapon", "hoplite", "vred")
+          with zipfile.ZipFile(zpath) as z:
+              files = [x for x in z.infolist() if not x.is_dir()]
+              print(f"ZIP_SIZE={zpath.stat().st_size} FILES={len(files)}")
+              print("\n=== ALL PATHS ===")
+              for x in files:
+                  print(f"{x.file_size:>8} {x.filename}")
+              print("\n=== JSON FILES ===")
+              for x in files:
+                  if x.filename.lower().endswith(".json"):
+                      raw=z.read(x)
+                      s=raw.decode("utf-8","replace")
+                      try:
+                          obj=json.loads(s)
+                          s=json.dumps(obj,ensure_ascii=False,indent=2)
+                      except Exception:
+                          pass
+                      print(f"\n--- {x.filename} bytes={x.file_size} ---")
+                      print(s[:7000])
+              print("\n=== TEXT FILES WITH WEAPON TERMS ===")
+              for x in files:
+                  if x.filename.lower().endswith((".mcfunction",".yml",".yaml",".txt",".mcmeta",".properties",".json")):
+                      s=z.read(x).decode("utf-8","replace")
+                      hits=[n for n in terms if n in s.lower() or n in x.filename.lower()]
+                      if hits and not x.filename.lower().endswith(".json"):
+                          print(f"\n--- {x.filename} [{','.join(hits)}] ---")
+                          print(s[:10000])
+              print("\n=== IMAGE FILES ===")
+              for x in files:
+                  if x.filename.lower().endswith((".png",".tga",".jpg",".jpeg",".webp")):
+                      print(f"{x.file_size:>8} {x.filename}")
+          PY
