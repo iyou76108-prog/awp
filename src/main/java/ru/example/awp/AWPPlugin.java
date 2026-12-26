@@ -49,6 +49,7 @@ import java.util.UUID;
 public final class AWPPlugin extends JavaPlugin implements Listener, CommandExecutor, TabCompleter {
     private NamespacedKey weaponKey;
     private NamespacedKey ammoKey;
+    private NamespacedKey customWeaponKey;
     private final Map<UUID, Long> nextShotAt = new HashMap<>();
     private final Map<UUID, Integer> deferredAmmo = new HashMap<>();
     private final Map<UUID, Integer> deferredAmmoSlot = new HashMap<>();
@@ -62,6 +63,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         migrateConfig();
         weaponKey = new NamespacedKey(this, "weapon");
         ammoKey = new NamespacedKey(this, "ammo");
+        customWeaponKey = new NamespacedKey(this, "custom_weapon");
         getServer().getPluginManager().registerEvents(this, this);
         if (getCommand("awp") != null) {
             getCommand("awp").setExecutor(this);
@@ -191,6 +193,49 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
         meta.getPersistentDataContainer().set(weaponKey, PersistentDataType.BYTE, (byte) 1);
         item.setItemMeta(meta);
         return setAmmo(item, getConfig().getInt("magazine-size", 5));
+    }
+
+    /**
+     * Creates one of the Hoplite-inspired visual items using the public item-model IDs
+     * defined by vred's companion resource pack. The resource pack itself stays separate.
+     */
+    private ItemStack createHopliteWeapon(String weaponId) {
+        return switch (weaponId) {
+            case "sonic_crossbow" -> createCustomWeapon(
+                    Material.CROSSBOW, "sonic_crossbow", "Sonic Crossbow");
+            case "poseidon_trident" -> createCustomWeapon(
+                    Material.NETHERITE_SWORD, "poseidon_trident", "Poseidon Trident");
+            default -> throw new IllegalArgumentException("Unknown Hoplite weapon: " + weaponId);
+        };
+    }
+
+    private ItemStack createCustomWeapon(Material material, String modelId, String displayName) {
+        ItemStack item = new ItemStack(material);
+        ItemMeta meta = item.getItemMeta();
+        meta.setItemModel(new NamespacedKey("vred_hoplite", "item/" + modelId));
+        meta.setDisplayName(ChatColor.GOLD + displayName);
+        meta.setMaxStackSize(1);
+        meta.setUnbreakable(true);
+        meta.getPersistentDataContainer().set(customWeaponKey, PersistentDataType.STRING, modelId);
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    private String normalizeGiveType(String input) {
+        return switch (input.toLowerCase(java.util.Locale.ROOT)) {
+            case "awp", "sniper" -> "awp";
+            case "sonic", "crossbow", "sonic_crossbow" -> "sonic_crossbow";
+            case "poseidon", "trident", "poseidon_trident" -> "poseidon_trident";
+            default -> null;
+        };
+    }
+
+    private int parseGiveAmount(String value) {
+        try {
+            return Math.max(1, Math.min(16, Integer.parseInt(value)));
+        } catch (NumberFormatException ex) {
+            return -1;
+        }
     }
 
     @EventHandler
@@ -436,8 +481,9 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
             sender.sendMessage(ChatColor.GOLD + "AWP | Olive Drab — команды:");
-            sender.sendMessage(ChatColor.YELLOW + "/awp give <игрок> [кол-во]" + ChatColor.GRAY + " — выдать винтовку");
+            sender.sendMessage(ChatColor.YELLOW + "/awp give <игрок> [awp|sonic_crossbow|poseidon_trident] [кол-во]" + ChatColor.GRAY + " — выдать предмет");
             sender.sendMessage(ChatColor.YELLOW + "/awp reload" + ChatColor.GRAY + " — перезарядить AWP в руке");
+            sender.sendMessage(ChatColor.GRAY + "Для Hoplite-моделей нужен отдельный ресурс-пак vred's Hoplite Weapons RP 0.2.2.");
             return true;
         }
         if (args[0].equalsIgnoreCase("give")) {
@@ -446,7 +492,7 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
                 return true;
             }
             if (args.length < 2) {
-                sender.sendMessage(ChatColor.RED + "Использование: /awp give <игрок> [кол-во]");
+                sender.sendMessage(ChatColor.RED + "Использование: /awp give <игрок> [awp|sonic_crossbow|poseidon_trident] [кол-во]");
                 return true;
             }
             Player target = Bukkit.getPlayerExact(args[1]);
@@ -454,20 +500,46 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
                 sender.sendMessage(ChatColor.RED + "Игрок не найден или не в сети.");
                 return true;
             }
+
+            // Preserve the old syntax: /awp give <player> <amount>.
+            String weaponId = "awp";
             int amount = 1;
             if (args.length >= 3) {
-                try { amount = Math.max(1, Math.min(16, Integer.parseInt(args[2]))); }
-                catch (NumberFormatException ex) {
+                int legacyAmount = parseGiveAmount(args[2]);
+                if (legacyAmount > 0) {
+                    amount = legacyAmount;
+                } else {
+                    weaponId = normalizeGiveType(args[2]);
+                    if (weaponId == null) {
+                        sender.sendMessage(ChatColor.RED + "Неизвестный предмет. Доступно: awp, sonic_crossbow, poseidon_trident.");
+                        return true;
+                    }
+                }
+            }
+            if (args.length >= 4) {
+                amount = parseGiveAmount(args[3]);
+                if (amount < 1) {
                     sender.sendMessage(ChatColor.RED + "Количество должно быть числом от 1 до 16.");
                     return true;
                 }
             }
+
             for (int i = 0; i < amount; i++) {
-                Map<Integer, ItemStack> overflow = target.getInventory().addItem(createAwp());
+                ItemStack given = weaponId.equals("awp") ? createAwp() : createHopliteWeapon(weaponId);
+                Map<Integer, ItemStack> overflow = target.getInventory().addItem(given);
                 overflow.values().forEach(extra -> target.getWorld().dropItemNaturally(target.getLocation(), extra));
             }
-            sender.sendMessage(ChatColor.GREEN + "Выдано AWP игроку " + target.getName() + ".");
-            target.sendMessage(ChatColor.GREEN + "Ты получил AWP | Olive Drab!");
+
+            String displayName = switch (weaponId) {
+                case "sonic_crossbow" -> "Sonic Crossbow";
+                case "poseidon_trident" -> "Poseidon Trident";
+                default -> "AWP | Olive Drab";
+            };
+            sender.sendMessage(ChatColor.GREEN + "Выдано " + amount + " шт. " + displayName + " игроку " + target.getName() + ".");
+            target.sendMessage(ChatColor.GREEN + "Ты получил: " + displayName + "!");
+            if (!weaponId.equals("awp")) {
+                target.sendMessage(ChatColor.GRAY + "Для 3D-модели включи vred's Hoplite Weapons RP 0.2.2 вместе с AWP Resource Pack.");
+            }
             return true;
         }
         if (args[0].equalsIgnoreCase("reload")) {
@@ -494,7 +566,10 @@ public final class AWPPlugin extends JavaPlugin implements Listener, CommandExec
             for (Player online : Bukkit.getOnlinePlayers()) names.add(online.getName());
             return names;
         }
-        if (args.length == 3 && args[0].equalsIgnoreCase("give")) return List.of("1", "2", "3", "5");
+        if (args.length == 3 && args[0].equalsIgnoreCase("give")) {
+            return List.of("awp", "sonic_crossbow", "poseidon_trident", "1", "2", "3", "5");
+        }
+        if (args.length == 4 && args[0].equalsIgnoreCase("give")) return List.of("1", "2", "3", "5");
         return List.of();
     }
 }
