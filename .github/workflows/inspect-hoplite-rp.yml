@@ -48,3 +48,5 @@ jobs:
                   if any(w in s.lower() for w in ('license','all rights','author','vred')):
                       print(f'--- {i.filename} ---\\n{s[:5000]}')
           PY
+
+# trigger
